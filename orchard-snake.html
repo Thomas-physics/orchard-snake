@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#172720">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Orchard Snake</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#172720;color:#f5f4dc}
+body{margin:0;min-height:100dvh;padding:max(14px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom))}
+main{width:min(100%,520px);margin:auto}
+header,.score,.actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
+h1{font-size:clamp(1.55rem,6vw,2.4rem);margin:0;letter-spacing:-.05em}
+button,select,input{font:inherit;color:inherit;background:#253e31;border:1px solid #6e8f63;border-radius:.65rem;min-height:44px}
+button{padding:.35rem .7rem;cursor:pointer;touch-action:manipulation}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #efcd87;outline-offset:3px}
+.score{padding:.45rem 0;color:#d2e6bf;font-size:.9rem}
+.board{position:relative;border:3px solid #81a365;border-radius:1rem;overflow:hidden;background:#3d5d3d}
+canvas{display:block;width:100%;aspect-ratio:1;touch-action:none}
+.message{position:absolute;left:8%;right:8%;bottom:10%;padding:.9rem;background:#172720ee;border:1px solid #81a365;border-radius:1rem;text-align:center;pointer-events:none}
+.message strong{display:block;font-size:1.35rem}
+.message span{display:block;color:#d2e6bf;margin-top:.25rem}
+.pad{display:grid;grid-template-columns:repeat(3,minmax(44px,64px));justify-content:center;gap:6px;margin:.65rem auto}
+.pad button{font-weight:650;font-size:.93rem;padding:0}
+.pad button:first-child{grid-column:2}
+.pad button:nth-child(2){grid-column:1}
+.actions{justify-content:center;flex-wrap:wrap}
+.status{text-align:center;color:#c5d8b8;margin:.5rem 0 0;font-size:.88rem;min-height:1.2em}
+dialog{width:min(91%,390px);background:#21382b;color:inherit;border:1px solid #81a365;border-radius:1rem;padding:1.1rem}
+dialog::backdrop{background:#0b130dcc}
+dialog h2{margin:0 0 .7rem}
+label{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin:.5rem 0}
+input,select{width:128px;padding:.3rem .5rem}
+dialog .actions{justify-content:flex-end;margin-top:.85rem}
+.primary{background:#b4df82;color:#16251e;border-color:#b4df82;font-weight:700}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Orchard Snake</h1><button id="settings">Settings</button></header>
+  <div class="score"><span id="mode"></span><strong id="score"></strong></div>
+  <div class="board">
+    <canvas id="board" aria-label="Orchard Snake game board"></canvas>
+    <div id="message" class="message" role="status"><strong></strong><span></span></div>
+  </div>
+  <div class="pad" aria-label="Direction controls">
+    <button data-dir="up">Up</button><button data-dir="left">Left</button>
+    <button data-dir="down">Down</button><button data-dir="right">Right</button>
+  </div>
+  <div class="actions">
+    <button id="restart">Restart</button><button id="install" hidden>Install</button>
+    <button id="download" hidden>Download game</button>
+  </div>
+  <p class="status" id="offline" role="status"></p>
+</main>
+<dialog id="options">
+  <form method="dialog">
+    <h2>Game settings</h2>
+    <label>Board size <input id="size" type="number" min="4" max="30" required></label>
+    <label>Difficulty <select id="difficulty"><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select></label>
+    <label>Maximum apples <input id="limit" type="number" min="1" required></label>
+    <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button value="apply" class="primary">New game</button></div>
+  </form>
+</dialog>
+<script>
+"use strict";
+const speeds = {easy:220, medium:140, hard:85};
+const directions = {up:[0,-1], left:[-1,0], down:[0,1], right:[1,0]};
+const keys = {arrowup:"up",w:"up",arrowleft:"left",a:"left",arrowdown:"down",s:"down",arrowright:"right",d:"right"};
+const get = id => document.getElementById(id);
+let config = {size:12, difficulty:"medium", limit:1};
+try {
+  const saved = JSON.parse(localStorage.getItem("orchard-settings"));
+  if (saved && Number.isInteger(saved.size) && saved.size >= 4 && saved.size <= 30
+      && Object.hasOwn(speeds, saved.difficulty) && Number.isInteger(saved.limit)
+      && saved.limit >= 1 && saved.limit < saved.size ** 2) config = saved;
+} catch {}
+const board = get("board"), ctx = board.getContext("2d");
+const modal = get("options"), sizeInput = get("size"), limitInput = get("limit");
+const message = get("message"), offline = get("offline");
+let body, previous, apples, bursts, direction, queued, state, moved, deadline;
+const random = upper => Math.floor(Math.random() * upper);
+function spawn(now) {
+  const room = Math.min(config.limit, config.size ** 2 - body.length) - apples.size;
+  if (!room) return;
+  const minimum = Number(apples.size === 0);
+  const count = minimum + random(room - minimum + 1);
+  if (!count) return;
+  const occupied = new Set(body);
+  const available = Array.from({length:config.size ** 2}, (_, i) => i)
+    .filter(cell => !occupied.has(cell) && !apples.has(cell));
+  for (let i = 0; i < count; i++) {
+    const index = random(available.length);
+    apples.set(available[index], now);
+    available[index] = available.at(-1);
+    available.pop();
+  }
+}
+function setState(next) {
+  state = next;
+  message.hidden = next === "playing";
+  if (!message.hidden) {
+    const text = {
+      ready:["Ready to grow?", "Swipe on the board or use the controls."],
+      lost:["Game over", "Tap Restart to play again."],
+      won:["Orchard full!", "You filled every cell."]
+    }[next];
+    message.firstElementChild.textContent = text[0];
+    message.lastElementChild.textContent = text[1];
+  }
+}
+function updateScore() {
+  get("score").textContent = `${body.length} / ${config.size ** 2} cells`;
+}
+function reset() {
+  const middle = Math.floor(config.size / 2);
+  body = [middle * config.size + middle];
+  previous = body.slice();
+  direction = directions.right;
+  queued = null;
+  apples = new Map();
+  bursts = [];
+  moved = 0;
+  spawn(performance.now());
+  get("mode").textContent = `${config.size} × ${config.size} · ${config.difficulty}`;
+  updateScore();
+  setState("ready");
+}
+function steer(turn) {
+  if (modal.open || document.hidden) return;
+  if (state === "ready") {
+    queued = turn;
+    deadline = performance.now();
+    setState("playing");
+  } else if (state === "playing" && !queued && turn !== direction
+      && (body.length === 1 || turn[0] !== -direction[0] || turn[1] !== -direction[1])) {
+    queued = turn;
+  }
+}
+function tick(now) {
+  const side = config.size;
+  direction = queued || direction;
+  queued = null;
+  const x = body[0] % side + direction[0];
+  const y = Math.floor(body[0] / side) + direction[1];
+  const target = y * side + x;
+  const grows = apples.has(target);
+  if (x < 0 || y < 0 || x >= side || y >= side
+      || body.slice(0, body.length - Number(!grows)).includes(target)) {
+    setState("lost");
+    return;
+  }
+  previous = body;
+  body = [target, ...body.slice(0, body.length - Number(!grows))];
+  moved = now;
+  deadline = now + speeds[config.difficulty];
+  if (!grows) return;
+  apples.delete(target);
+  bursts.push([target, now]);
+  updateScore();
+  if (body.length === side ** 2) setState("won");
+  else spawn(now);
+}
+function ellipse(x, y, rx, ry, color) {
+  ctx.beginPath();
+  ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+function draw(now) {
+  const pixels = Math.round(board.clientWidth * Math.min(devicePixelRatio, 3));
+  if (!pixels) return;
+  if (pixels !== board.width || pixels !== board.height) board.width = board.height = pixels;
+  const side = config.size, tile = pixels / side;
+  const point = cell => [(cell % side + .5)*tile, (Math.floor(cell / side)+.5)*tile];
+  for (let y=0;y<side;y++) for (let x=0;x<side;x++) {
+    ctx.fillStyle = (x+y)%2 ? "#38563a" : "#3d5d3d";
+    ctx.fillRect(Math.floor(x*tile), Math.floor(y*tile), Math.ceil(tile)+1, Math.ceil(tile)+1);
+  }
+  for (const [cell,birth] of apples) {
+    let [x,y] = point(cell);
+    const r = tile * Math.min(1,.35+(now-birth)/180);
+    ellipse(x,y+.28*tile,.25*tile,.08*tile,"#29422e");
+    y += Math.sin(now/165+cell) * .055 * tile;
+    ellipse(x-.11*r,y,.21*r,.25*r,"#ff6c59");
+    ellipse(x+.10*r,y,.21*r,.25*r,"#e84b49");
+    ellipse(x-.15*r,y-.09*r,.048*r,.07*r,"#ffe1ae");
+    ctx.beginPath();
+    ctx.moveTo(x,y-.17*r);ctx.lineTo(x+.045*r,y-.37*r);
+    ctx.strokeStyle="#795130";ctx.lineWidth=.065*r;ctx.stroke();
+    ellipse(x+.15*r,y-.30*r,.12*r,.06*r,"#afe786");
+  }
+  const phase = Math.min(1,(now-moved)/speeds[config.difficulty]);
+  const points = body.map((cell,i) => {
+    const [x,y] = point(cell), [ox,oy] = point(previous[Math.min(i,previous.length-1)]);
+    return [ox+(x-ox)*phase,oy+(y-oy)*phase];
+  });
+  if (points.length > 1) {
+    ctx.beginPath();ctx.moveTo(...points[0]);
+    points.slice(1).forEach(p=>ctx.lineTo(...p));
+    ctx.lineJoin = ctx.lineCap = "round";
+    ctx.strokeStyle="#254832";ctx.lineWidth=.77*tile;ctx.stroke();
+    ctx.strokeStyle="#80ca60";ctx.lineWidth=.64*tile;ctx.stroke();
+    points.slice(1).forEach(([x,y])=>ellipse(x,y,.10*tile,.074*tile,"#b0e881"));
+  }
+  const [x,y] = points[0], [dx,dy] = direction;
+  ellipse(x,y+.04*tile,.44*tile,.44*tile,"#254832");
+  ellipse(x,y,.40*tile,.40*tile,"#b0e881");
+  for (const sign of [-1,1]) {
+    const ex=x+(dx*.11-dy*sign*.18)*tile, ey=y+(dy*.11+dx*sign*.18)*tile;
+    const blink = now%3800>3650;
+    ellipse(ex,ey,.105*tile,(blink?.025:.11)*tile,"#fff8db");
+    if (!blink) ellipse(ex+dx*.028*tile,ey+dy*.028*tile,.053*tile,.059*tile,"#172720");
+  }
+  ellipse(x+dx*.30*tile,y+dy*.30*tile,.06*tile,.04*tile,"#54883e");
+  bursts = bursts.filter(([,start])=>now-start<350);
+  for (const [cell,start] of bursts) {
+    const [cx,cy] = point(cell), p = (now-start)/350;
+    for (let i=0;i<7;i++) {
+      const a=i*Math.PI*2/7, distance=(.15+p*.65)*tile, radius=(1-p)*.08*tile;
+      ellipse(cx+Math.cos(a)*distance,cy+Math.sin(a)*distance,radius,radius,i%2?"#ffd485":"#ff8e72");
+    }
+  }
+}
+function frame() {
+  const now=performance.now();
+  if (state==="playing" && !modal.open && !document.hidden && now>=deadline) tick(now);
+  draw(now);
+  requestAnimationFrame(frame);
+}
+document.querySelectorAll("[data-dir]").forEach(button =>
+  button.addEventListener("click",()=>steer(directions[button.dataset.dir])));
+window.addEventListener("keydown",event=>{
+  if (modal.open || event.altKey || event.ctrlKey || event.metaKey) return;
+  const key=event.key.toLowerCase();
+  if (Object.hasOwn(keys,key)) {event.preventDefault();steer(directions[keys[key]]);}
+  if (key==="r") reset();
+});
+let swipe;
+board.addEventListener("pointerdown",event=>{
+  if (!event.isPrimary) return;
+  swipe=[event.clientX,event.clientY];
+  board.setPointerCapture(event.pointerId);
+});
+board.addEventListener("pointermove",event=>{
+  if (!swipe || !event.isPrimary) return;
+  const dx=event.clientX-swipe[0], dy=event.clientY-swipe[1];
+  if (Math.max(Math.abs(dx),Math.abs(dy))<18) return;
+  steer(Math.abs(dx)>Math.abs(dy) ? directions[dx>0?"right":"left"] : directions[dy>0?"down":"up"]);
+  swipe=null;
+});
+["pointerup","pointercancel","lostpointercapture"].forEach(type=>
+  board.addEventListener(type,()=>{swipe=null;}));
+function updateAppleLimit() {
+  const max = Math.max(1, Number(sizeInput.value) ** 2 - 1);
+  limitInput.max = max;
+  if (Number(limitInput.value)>max) limitInput.value=max;
+}
+sizeInput.addEventListener("input",updateAppleLimit);
+get("settings").addEventListener("click",()=>{
+  sizeInput.value=config.size;
+  get("difficulty").value=config.difficulty;
+  limitInput.value=config.limit;
+  updateAppleLimit();
+  modal.returnValue="cancel";
+  modal.showModal();
+});
+modal.addEventListener("close",()=>{
+  if (modal.returnValue==="apply") {
+    config={size:Number(sizeInput.value),difficulty:get("difficulty").value,limit:Number(limitInput.value)};
+    try {localStorage.setItem("orchard-settings",JSON.stringify(config));} catch {}
+    reset();
+  } else deadline=performance.now()+speeds[config.difficulty];
+});
+document.addEventListener("visibilitychange",()=>{
+  if (!document.hidden) deadline=performance.now()+speeds[config.difficulty];
+});
+get("restart").addEventListener("click",reset);
+const install=get("install");
+let promptEvent;
+window.addEventListener("beforeinstallprompt",event=>{
+  event.preventDefault();
+  promptEvent=event;
+  install.hidden=false;
+});
+install.addEventListener("click",async()=>{
+  if (!promptEvent) return;
+  await promptEvent.prompt();
+  promptEvent=null;
+  install.hidden=true;
+});
+if (location.protocol==="file:") {
+  offline.textContent="Offline game file";
+} else {
+  const download=get("download");
+  download.hidden=false;
+  download.addEventListener("click",async()=>{
+    try {
+      const response=await fetch("./index.html");
+      if (!response.ok) throw new Error();
+      const url=URL.createObjectURL(new Blob([await response.text()],{type:"text/html"}));
+      const link=document.createElement("a");
+      link.href=url;link.download="orchard-snake.html";link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),5000);
+    } catch {offline.textContent="Download failed. Try again online.";}
+  });
+  if ("serviceWorker" in navigator) {
+    let ready=false;
+    const showStatus=()=>{
+      if (!ready) return;
+      offline.textContent=navigator.onLine && !matchMedia("(display-mode: standalone)").matches
+        ? "Offline ready · Add to Home Screen to install" : "Offline ready";
+    };
+    offline.textContent="Preparing offline play…";
+    navigator.serviceWorker.register("./sw.js")
+      .then(()=>navigator.serviceWorker.ready)
+      .then(()=>{ready=true;showStatus();})
+      .catch(()=>{offline.textContent="Use Download game to save a standalone copy.";});
+    window.addEventListener("online",showStatus);
+    window.addEventListener("offline",showStatus);
+  } else offline.textContent="Use Download game to save a standalone copy.";
+}
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
