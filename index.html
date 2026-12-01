@@ -74,7 +74,6 @@ dialog .actions{justify-content:flex-end;margin-top:.85rem}
 const speeds = {easy:220, medium:140, hard:85};
 const swipeThreshold = 9;
 const minimumTurnInterval = 35;
-const slideDuration = 70;
 const directions = {up:[0,-1], left:[-1,0], down:[0,1], right:[1,0]};
 const keys = {arrowup:"up",w:"up",arrowleft:"left",a:"left",arrowdown:"down",s:"down",arrowright:"right",d:"right"};
 const get = id => document.getElementById(id);
@@ -125,7 +124,7 @@ function updateScore() {
 function reset() {
   const middle = Math.floor(config.size / 2);
   body = [middle * config.size + middle];
-  previous = body.slice();
+  previous = body.map(cellPosition);
   direction = directions.right;
   queued = null;
   apples = new Map();
@@ -149,6 +148,17 @@ function steer(turn) {
     deadline = Math.min(deadline, Math.max(performance.now(), moved + minimumTurnInterval));
   }
 }
+function cellPosition(cell) {
+  return [cell % config.size, Math.floor(cell / config.size)];
+}
+function snakePositions(now) {
+  const phase = Math.max(0, Math.min(1, (now - moved) / speeds[config.difficulty]));
+  return body.map((cell, index) => {
+    const [x,y] = cellPosition(cell);
+    const [ox,oy] = previous[Math.min(index, previous.length - 1)];
+    return [ox + (x - ox) * phase, oy + (y - oy) * phase];
+  });
+}
 function tick(now) {
   const side = config.size;
   direction = queued || direction;
@@ -162,7 +172,8 @@ function tick(now) {
     setState("lost");
     return;
   }
-  previous = body;
+  // An early turn starts from the positions already visible on screen.
+  previous = snakePositions(now);
   body = [target, ...body.slice(0, body.length - Number(!grows))];
   moved = now;
   deadline = now + speeds[config.difficulty];
@@ -202,12 +213,7 @@ function draw(now) {
     ctx.strokeStyle="#795130";ctx.lineWidth=.065*r;ctx.stroke();
     ellipse(x+.15*r,y-.30*r,.12*r,.06*r,"#afe786");
   }
-  const progress = Math.min(1,(now-moved)/slideDuration);
-  const phase = 1 - (1 - progress) ** 2;
-  const points = body.map((cell,i) => {
-    const [x,y] = point(cell), [ox,oy] = point(previous[Math.min(i,previous.length-1)]);
-    return [ox+(x-ox)*phase,oy+(y-oy)*phase];
-  });
+  const points = snakePositions(now).map(([x,y]) => [(x + .5) * tile, (y + .5) * tile]);
   if (points.length > 1) {
     ctx.beginPath();ctx.moveTo(...points[0]);
     points.slice(1).forEach(p=>ctx.lineTo(...p));
