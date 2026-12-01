@@ -72,6 +72,9 @@ dialog .actions{justify-content:flex-end;margin-top:.85rem}
 <script>
 "use strict";
 const speeds = {easy:220, medium:140, hard:85};
+const swipeThreshold = 9;
+const minimumTurnInterval = 35;
+const slideDuration = 70;
 const directions = {up:[0,-1], left:[-1,0], down:[0,1], right:[1,0]};
 const keys = {arrowup:"up",w:"up",arrowleft:"left",a:"left",arrowdown:"down",s:"down",arrowright:"right",d:"right"};
 const get = id => document.getElementById(id);
@@ -142,6 +145,8 @@ function steer(turn) {
   } else if (state === "playing" && !queued && turn !== direction
       && (body.length === 1 || turn[0] !== -direction[0] || turn[1] !== -direction[1])) {
     queued = turn;
+    // Let turns land early without taking two lattice steps in the same frame.
+    deadline = Math.min(deadline, Math.max(performance.now(), moved + minimumTurnInterval));
   }
 }
 function tick(now) {
@@ -197,7 +202,8 @@ function draw(now) {
     ctx.strokeStyle="#795130";ctx.lineWidth=.065*r;ctx.stroke();
     ellipse(x+.15*r,y-.30*r,.12*r,.06*r,"#afe786");
   }
-  const phase = Math.min(1,(now-moved)/speeds[config.difficulty]);
+  const progress = Math.min(1,(now-moved)/slideDuration);
+  const phase = 1 - (1 - progress) ** 2;
   const points = body.map((cell,i) => {
     const [x,y] = point(cell), [ox,oy] = point(previous[Math.min(i,previous.length-1)]);
     return [ox+(x-ox)*phase,oy+(y-oy)*phase];
@@ -210,7 +216,7 @@ function draw(now) {
     ctx.strokeStyle="#80ca60";ctx.lineWidth=.64*tile;ctx.stroke();
     points.slice(1).forEach(([x,y])=>ellipse(x,y,.10*tile,.074*tile,"#b0e881"));
   }
-  const [x,y] = points[0], [dx,dy] = direction;
+  const [x,y] = points[0], [dx,dy] = queued || direction;
   ellipse(x,y+.04*tile,.44*tile,.44*tile,"#254832");
   ellipse(x,y,.40*tile,.40*tile,"#b0e881");
   for (const sign of [-1,1]) {
@@ -256,7 +262,7 @@ document.body.addEventListener("pointerdown", event => {
 document.body.addEventListener("pointermove", event => {
   if (swipe?.id !== event.pointerId) return;
   const dx = event.clientX - swipe.x, dy = event.clientY - swipe.y;
-  if (Math.max(Math.abs(dx), Math.abs(dy)) < 18) return;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < swipeThreshold) return;
   suppressSwipeClick = true;
   swipe = null;
   steer(Math.abs(dx) > Math.abs(dy) ? directions[dx > 0 ? "right" : "left"]
