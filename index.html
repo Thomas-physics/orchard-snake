@@ -138,10 +138,15 @@ function steer(turn) {
   if (state === "ready") {
     setState("playing");
     planMove(turn, performance.now());
-  } else if (state === "playing" && turn !== moveDirection
-      && (body.length === 1 || turn[0] !== -direction[0] || turn[1] !== -direction[1])) {
-    // Replace the unfinished move at the last reached cell.
-    planMove(turn, performance.now());
+  } else if (state === "playing" && turn !== moveDirection) {
+    const now = performance.now();
+    // Choose the closest grid corner to the visible head.
+    const nearNext = nextBody && now - moved >= speeds[config.difficulty] / 2;
+    const incoming = nearNext ? moveDirection : direction;
+    const length = nearNext ? nextBody.length : body.length;
+    if (length > 1 && turn[0] === -incoming[0] && turn[1] === -incoming[1]) return;
+    if (nearNext) tick(now);
+    if (state === "playing") planMove(turn, now);
   }
 }
 function cellPosition(cell) {
