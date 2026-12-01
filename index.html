@@ -73,7 +73,6 @@ dialog .actions{justify-content:flex-end;margin-top:.85rem}
 "use strict";
 const speeds = {easy:220, medium:140, hard:85};
 const swipeThreshold = 9;
-const minimumTurnInterval = 35;
 const directions = {up:[0,-1], left:[-1,0], down:[0,1], right:[1,0]};
 const keys = {arrowup:"up",w:"up",arrowleft:"left",a:"left",arrowdown:"down",s:"down",arrowright:"right",d:"right"};
 const get = id => document.getElementById(id);
@@ -87,7 +86,7 @@ try {
 const board = get("board"), ctx = board.getContext("2d");
 const modal = get("options"), sizeInput = get("size"), limitInput = get("limit");
 const message = get("message"), offline = get("offline");
-let body, previous, apples, bursts, direction, queued, state, moved, deadline;
+let body, apples, bursts, direction, moveDirection, nextBody, state, moved, deadline;
 const random = upper => Math.floor(Math.random() * upper);
 function spawn(now) {
   const room = Math.min(config.limit, config.size ** 2 - body.length) - apples.size;
@@ -124,9 +123,8 @@ function updateScore() {
 function reset() {
   const middle = Math.floor(config.size / 2);
   body = [middle * config.size + middle];
-  previous = body.map(cellPosition);
-  direction = directions.right;
-  queued = null;
+  direction = moveDirection = directions.right;
+  nextBody = null;
   apples = new Map();
   bursts = [];
   moved = 0;
@@ -138,51 +136,56 @@ function reset() {
 function steer(turn) {
   if (modal.open || document.hidden) return;
   if (state === "ready") {
-    queued = turn;
-    deadline = performance.now();
     setState("playing");
-  } else if (state === "playing" && !queued && turn !== direction
+    planMove(turn, performance.now());
+  } else if (state === "playing" && turn !== moveDirection
       && (body.length === 1 || turn[0] !== -direction[0] || turn[1] !== -direction[1])) {
-    queued = turn;
-    // Let turns land early without taking two lattice steps in the same frame.
-    deadline = Math.min(deadline, Math.max(performance.now(), moved + minimumTurnInterval));
+    // Replace the unfinished move at the last reached cell.
+    planMove(turn, performance.now());
   }
 }
 function cellPosition(cell) {
   return [cell % config.size, Math.floor(cell / config.size)];
 }
 function snakePositions(now) {
+  if (state !== "playing" || !nextBody) return body.map(cellPosition);
   const phase = Math.max(0, Math.min(1, (now - moved) / speeds[config.difficulty]));
   return body.map((cell, index) => {
-    const [x,y] = cellPosition(cell);
-    const [ox,oy] = previous[Math.min(index, previous.length - 1)];
+    const [ox,oy] = cellPosition(cell);
+    const [x,y] = cellPosition(nextBody[index]);
     return [ox + (x - ox) * phase, oy + (y - oy) * phase];
   });
 }
-function tick(now) {
+function planMove(turn, now) {
   const side = config.size;
-  direction = queued || direction;
-  queued = null;
-  const x = body[0] % side + direction[0];
-  const y = Math.floor(body[0] / side) + direction[1];
+  moveDirection = turn;
+  moved = now;
+  deadline = now + speeds[config.difficulty];
+  const [headX,headY] = cellPosition(body[0]);
+  const x = headX + turn[0], y = headY + turn[1];
   const target = y * side + x;
   const grows = apples.has(target);
-  if (x < 0 || y < 0 || x >= side || y >= side
-      || body.slice(0, body.length - Number(!grows)).includes(target)) {
+  const retained = body.slice(0, body.length - Number(!grows));
+  nextBody = x < 0 || y < 0 || x >= side || y >= side || retained.includes(target)
+    ? null : [target, ...retained];
+}
+function tick(now) {
+  if (!nextBody) {
     setState("lost");
     return;
   }
-  // An early turn starts from the positions already visible on screen.
-  previous = snakePositions(now);
-  body = [target, ...body.slice(0, body.length - Number(!grows))];
-  moved = now;
-  deadline = now + speeds[config.difficulty];
-  if (!grows) return;
-  apples.delete(target);
-  bursts.push([target, now]);
-  updateScore();
-  if (body.length === side ** 2) setState("won");
-  else spawn(now);
+  body = nextBody;
+  direction = moveDirection;
+  if (apples.delete(body[0])) {
+    bursts.push([body[0], now]);
+    updateScore();
+    if (body.length === config.size ** 2) {
+      setState("won");
+      return;
+    }
+    spawn(now);
+  }
+  planMove(direction, now);
 }
 function ellipse(x, y, rx, ry, color) {
   ctx.beginPath();
@@ -222,7 +225,7 @@ function draw(now) {
     ctx.strokeStyle="#80ca60";ctx.lineWidth=.64*tile;ctx.stroke();
     points.slice(1).forEach(([x,y])=>ellipse(x,y,.10*tile,.074*tile,"#b0e881"));
   }
-  const [x,y] = points[0], [dx,dy] = queued || direction;
+  const [x,y] = points[0], [dx,dy] = moveDirection;
   ellipse(x,y+.04*tile,.44*tile,.44*tile,"#254832");
   ellipse(x,y,.40*tile,.40*tile,"#b0e881");
   for (const sign of [-1,1]) {
@@ -304,10 +307,10 @@ modal.addEventListener("close",()=>{
     config={size:Number(sizeInput.value),difficulty:get("difficulty").value,limit:Number(limitInput.value)};
     try {localStorage.setItem("orchard-settings",JSON.stringify(config));} catch {}
     reset();
-  } else deadline=performance.now()+speeds[config.difficulty];
+  } else if (state === "playing") planMove(moveDirection, performance.now());
 });
 document.addEventListener("visibilitychange",()=>{
-  if (!document.hidden) deadline=performance.now()+speeds[config.difficulty];
+  if (!document.hidden && state === "playing") planMove(moveDirection, performance.now());
 });
 get("restart").addEventListener("click",reset);
 const install=get("install");

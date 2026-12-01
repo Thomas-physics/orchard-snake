@@ -1,5 +1,5 @@
 "use strict";
-const cacheName = "orchard-snake-v5";
+const cacheName = "orchard-snake-v6";
 const prefix = "orchard-snake-";
 const assets = ["./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./orchard-snake.html"];
 const appFiles = new Set(assets.map(path => new URL(path, self.registration.scope).href));
