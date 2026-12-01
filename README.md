@@ -8,7 +8,7 @@
 
 1. Open the game while online. On iPhone, use Safari's **Share → Add to Home Screen**. On Android, use Chrome's **Install app** or **Add to Home screen**.
 2. Launch the game from the home screen while still online. Once it says **Offline ready**, it can reopen without a connection.
-3. Swipe on the board or use the on-screen direction buttons.
+3. Swipe on the board or in the area around the direction buttons. You can also tap the buttons.
 
 The standalone HTML file also runs offline in browsers that support scripts in local HTML files.
 

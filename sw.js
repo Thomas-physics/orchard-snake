@@ -1,12 +1,16 @@
 "use strict";
-const cacheName = "orchard-snake-v1";
+const cacheName = "orchard-snake-v2";
 const prefix = "orchard-snake-";
 const assets = ["./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./orchard-snake.html"];
 const appFiles = new Set(assets.map(path => new URL(path, self.registration.scope).href));
 const home = new URL("./index.html", self.registration.scope).href;
 
 self.addEventListener("install", event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets)));
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName);
+    await cache.addAll(assets.map(path => new Request(path, {cache:"reload"})));
+    await self.skipWaiting();
+  })());
 });
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {

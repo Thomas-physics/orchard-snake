@@ -24,7 +24,7 @@ canvas{display:block;width:100%;aspect-ratio:1;touch-action:none}
 .message{position:absolute;left:8%;right:8%;bottom:10%;padding:.9rem;background:#172720ee;border:1px solid #81a365;border-radius:1rem;text-align:center;pointer-events:none}
 .message strong{display:block;font-size:1.35rem}
 .message span{display:block;color:#d2e6bf;margin-top:.25rem}
-.pad{display:grid;grid-template-columns:repeat(3,minmax(44px,64px));justify-content:center;gap:6px;margin:.65rem auto}
+.pad{display:grid;grid-template-columns:repeat(3,minmax(44px,64px));justify-content:center;gap:6px;padding:.65rem 0;touch-action:none}
 .pad button{font-weight:650;font-size:.93rem;padding:0}
 .pad button:first-child{grid-column:2}
 .pad button:nth-child(2){grid-column:1}
@@ -107,7 +107,7 @@ function setState(next) {
   message.hidden = next === "playing";
   if (!message.hidden) {
     const text = {
-      ready:["Ready to grow?", "Swipe on the board or use the controls."],
+      ready:["Ready to grow?", "Swipe on or below the board, or tap a direction."],
       lost:["Game over", "Tap Restart to play again."],
       won:["Orchard full!", "You filled every cell."]
     }[next];
@@ -243,20 +243,36 @@ window.addEventListener("keydown",event=>{
   if (key==="r") reset();
 });
 let swipe;
-board.addEventListener("pointerdown",event=>{
-  if (!event.isPrimary) return;
-  swipe=[event.clientX,event.clientY];
-  board.setPointerCapture(event.pointerId);
-});
-board.addEventListener("pointermove",event=>{
-  if (!swipe || !event.isPrimary) return;
-  const dx=event.clientX-swipe[0], dy=event.clientY-swipe[1];
-  if (Math.max(Math.abs(dx),Math.abs(dy))<18) return;
-  steer(Math.abs(dx)>Math.abs(dy) ? directions[dx>0?"right":"left"] : directions[dy>0?"down":"up"]);
-  swipe=null;
-});
-["pointerup","pointercancel","lostpointercapture"].forEach(type=>
-  board.addEventListener(type,()=>{swipe=null;}));
+let suppressDirectionClick = false;
+for (const surface of [board, document.querySelector(".pad")]) {
+  surface.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    suppressDirectionClick = false;
+    swipe = {id:event.pointerId, x:event.clientX, y:event.clientY};
+    // Keep button taps targeted at the button while tracking drags outside it.
+    event.target.setPointerCapture(event.pointerId);
+  });
+  surface.addEventListener("pointermove", event => {
+    if (swipe?.id !== event.pointerId) return;
+    const dx = event.clientX - swipe.x, dy = event.clientY - swipe.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 18) return;
+    suppressDirectionClick = true;
+    swipe = null;
+    steer(Math.abs(dx) > Math.abs(dy) ? directions[dx > 0 ? "right" : "left"]
+      : directions[dy > 0 ? "down" : "up"]);
+  });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    surface.addEventListener(type, event => {
+      if (swipe?.id === event.pointerId) swipe = null;
+    });
+  }
+}
+document.querySelector(".pad").addEventListener("click", event => {
+  if (suppressDirectionClick && event.detail !== 0) {
+    event.stopPropagation();
+    event.preventDefault();
+  }
+}, true);
 function updateAppleLimit() {
   const max = Math.max(1, Number(sizeInput.value) ** 2 - 1);
   limitInput.max = max;
